@@ -10,6 +10,65 @@ for what that means for cloning and updating.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-17
+
+This release fixes Inquest's host isolation, on both Linux and Windows. It
+now cuts connections that were already open, and on Windows it overrides the
+host's own allow rules. De-isolation puts the host's firewall back as it
+was, instead of leaving it more open than before isolation. Agents need
+updating; see **Upgrading** at the end. No agent protocol change.
+
+### Fixed
+
+- **Inquest host isolation now actually contains the host, and de-isolation
+  puts the host's firewall back as it was.** Agent change; update agents.
+  - **Open connections are cut.** Isolation used to accept every connection
+    already open when it was applied, so an attacker's live session kept
+    working. Now only loopback, the control plane, ICMP errors about the
+    control-plane connection and IPv6 neighbor discovery get through. The
+    agent's own connection stays up because isolation allows every address
+    the control-plane name resolves to, plus the address the agent is
+    actually connected to.
+  - **Windows isolation blocked nothing an allow rule allowed.** It only
+    flipped the firewall's default actions to Block, so existing allow
+    rules (RDP, SMB, file sharing, any app's own) still let traffic
+    through, and a profile that was turned off enforced nothing. It now
+    adds block rules over every address except the control plane (block
+    rules override allow rules), turns every profile on, and checks the
+    effective policy afterwards: if Group Policy keeps local rules or a
+    profile from taking effect, it undoes itself and reports why instead
+    of claiming success.
+  - **Windows de-isolation opened the host up.** It set the default
+    inbound action to Allow on every profile, weaker than the Windows
+    default. It now leaves the default actions alone (isolation no longer
+    changes them) and restores each profile's on/off state. A host isolated
+    by an earlier agent gets the Windows defaults back (inbound Block,
+    outbound Allow) when it is de-isolated.
+  - **De-isolation on the iptables path erased the host's own rules.**
+    Isolation replaces the whole filter table, and de-isolation used to
+    reset it to accept-all. The host's filter rules are now saved (in
+    `/var/lib/abyssal-arsenal/isolation/`) before isolation and restored
+    afterwards. Isolating twice keeps the first save. If the iptables
+    `IPv6` step fails, IPv4 is rolled back instead of being left
+    half-isolated. The nftables path was already non-destructive (its own
+    table).
+  - Windows isolation is still unverified on real Windows; try it on a lab
+    host first.
+
+### Upgrading
+
+- **Update the agents.** The fixes are all in `abyssal-agent`; the control
+  plane only changes its warning text. Until a host's agent is updated,
+  isolating that host behaves as it did in 0.2.9.
+- **Windows hosts de-isolated by an earlier agent still have an inbound
+  default of Allow.** Set it back on each one with
+  `Set-NetFirewallProfile -All -DefaultInboundAction Block`.
+- **A host isolated right now** can be de-isolated after its agent is
+  updated. On Windows the defaults go back to the Windows ones. On the
+  iptables path there's no saved copy of its earlier rules, so they're
+  reset to accept-all, as before; re-apply them afterwards.
+- **No migrations**, and no configuration changes.
+
 ## [0.2.9] - 2026-11-13
 
 This release closes the loop on Panopticon's NAC decisions: what each one

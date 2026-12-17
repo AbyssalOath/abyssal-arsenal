@@ -392,13 +392,14 @@ service with a service-specific exit code (`sc query` shows it as
   through `powershell.exe`) instead of nftables/iptables, and quarantine
   moves files under `C:\ProgramData\abyssal-agent\quarantine` instead of
   `/var/lib/abyssal-arsenal/quarantine` -- see the module doc comment in
-  `crates/agent/src/inquest.rs`. Host isolation specifically carries a
-  real, documented model divergence there (no single-transaction
-  primitive the way `nft -f`/`iptables-restore` provide) -- read
-  `windows::isolate_host`'s own doc comment, and see "The second-gate
-  pattern for catastrophic-risk operations" in
-  [ARCHITECTURE.md](../../ARCHITECTURE.md), before isolating a production
-  Windows host with it for the first time.
+  `crates/agent/src/inquest.rs`. Host isolation specifically works
+  differently there: block rules over every address except the control
+  plane (a block rule overrides any allow rule), every profile turned on,
+  and a check of the effective policy so Group Policy can't make it fail
+  silently. Read `windows::isolate_host`'s doc comment, and see "The
+  second-gate pattern for catastrophic-risk operations" in
+  [ARCHITECTURE.md](../../ARCHITECTURE.md), and try it on a lab host
+  before isolating a production Windows host for the first time.
 - Every other arsenal that shells out to a Linux-only tool (Parish's
   `useradd`, Firewall's `iptables`, Cryptkeeper's `ssh-keygen`/`openssl`,
   ...) still simply isn't functional on Windows -- Thanatos and Inquest

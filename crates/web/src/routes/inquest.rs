@@ -42,14 +42,17 @@ fn containment_note(os: Option<&str>) -> &'static str {
         Some("windows") => {
             "Blocking/isolation go through Windows Defender Firewall (PowerShell); \
              quarantine moves files under C:\\ProgramData\\abyssal-agent\\quarantine. \
-             Isolation here can't be applied as a single atomic transaction the way the \
-             Linux path's nftables/iptables mechanism can -- see this host's agent-side \
-             documentation before isolating a production host for the first time."
+             Isolation adds block rules that override every allow rule on the host, turns \
+             each firewall profile on, and fails (undoing itself) if Group Policy keeps it \
+             from taking effect. It hasn't yet been verified on real Windows -- test it on a \
+             lab host before isolating a production host for the first time."
         }
         Some("macos") => "Inquest response actions aren't supported on macOS hosts yet.",
         _ => {
             "Blocking/isolation go through nftables (preferred) or iptables, whichever this \
-             host has; quarantine moves files under /var/lib/abyssal-arsenal/quarantine."
+             host has; quarantine moves files under /var/lib/abyssal-arsenal/quarantine. On \
+             the iptables path the host's own filter rules are saved before isolation and \
+             restored by de-isolation."
         }
     }
 }
@@ -1201,13 +1204,15 @@ pub async fn isolate_host_confirm(
         host_id,
         "Isolate host",
         format!(
-            "This will block ALL network traffic on \"{}\" except loopback, already-established \
-             connections, and the control plane's own connection back to this agent. If anything \
-             about that exception is wrong for this host's network setup (NAT, a DNS-based \
-             control-plane address that later re-resolves differently, a multi-homed host), this \
-             can sever the agent's own connection with no remote way to undo it -- recovery would \
-             then need physical or console access. Double-check this is really the host you mean \
-             before confirming.",
+            "This will block ALL network traffic on \"{}\" -- including connections that are \
+             already open, so an attacker's live session is cut too -- except loopback, IPv6 \
+             neighbor discovery, and the control plane (every address its name resolves to, plus \
+             the address the agent is connected to right now). DNS and DHCP are blocked as well: \
+             if the agent's connection drops while isolated and the control plane is addressed by \
+             name, the agent can't look it up again, and a host that loses its DHCP lease loses \
+             its address. Either can sever the agent's connection with no remote way to undo it \
+             -- recovery would then need physical or console access. Double-check this is really \
+             the host you mean before confirming.",
             host.name
         ),
         action_url,

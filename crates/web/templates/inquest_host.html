@@ -164,11 +164,12 @@
   <h3>{% call macros::icon("danger") %} Full Host Isolation</h3>
   {% if host_isolation_enabled %}
   <p style="color:var(--text-muted); margin-top:0;">
-    Blocks ALL network traffic on this host except loopback, already-established connections,
-    and the control plane's own connection. Unlike every other destructive operation this
-    platform dispatches, a wrong edge case here (NAT, a DNS-based control-plane address,
-    a multi-homed host) can sever the agent's own connection back to the control plane with
-    no remote way to undo it -- recovery would then need physical or console access.
+    Blocks ALL network traffic on this host, including connections already open, except
+    loopback, IPv6 neighbor discovery and the control plane. Unlike every other destructive
+    operation this platform dispatches, a wrong edge case here (the agent reconnecting while
+    DNS is blocked, a DHCP lease running out, a multi-homed host) can sever the agent's own
+    connection back to the control plane with no remote way to undo it -- recovery would then
+    need physical or console access.
   </p>
   <div class="action-grid">
     {% if let Some(why) = isolate_refusal %}

@@ -1037,32 +1037,60 @@ this pattern if getting it wrong once, unattended or with a typo, would
 be worse than what the existing Destructive tier already assumes it
 might be.
 
-**Windows host isolation is a real model divergence from the Linux
-mechanism just described, not just a different backend.** Linux's
-`nft_isolate`/`iptables_isolate` (`crates/agent/src/inquest.rs`) apply
-the entire drop-everything-except-the-control-plane ruleset as one atomic
-transaction (`nft -f`/`iptables-restore`), because a chain's default-drop
-policy takes effect the instant it's created -- without atomicity, there
-would be a real window where the agent's own control-plane connection has
-nothing accepting it. Windows Defender Firewall's PowerShell surface
-(`Set-NetFirewallProfile`/`New-NetFirewallRule`) has no equivalent
-single-transaction primitive. The Windows implementation mitigates this
-with ordering instead of atomicity -- add the explicit control-plane
-allow rules *first*, flip the default action to Block *second* (reversed
-on de-isolate) -- which avoids the specific "control connection gets cut"
-risk the Linux atomicity exists to prevent (the allow rule for the
-control plane is always in place before the block-everything policy
-takes effect), at the cost of a different, more benign gap: for the
-brief window between the two PowerShell statements, isolation hasn't
-fully taken effect yet, rather than the connection being at risk. See
-`crates/agent/src/inquest.rs`'s `windows::isolate_host` doc comment for
-the full reasoning. This has never been exercised against a real Windows
-Firewall (no Windows machine in this project's own sandbox) -- treat it
-as needing real-world validation before isolating a production Windows
-host with it, the same caveat every other Windows-specific code path in
-this agent carries (see "Future work: push-based telemetry and
-additional platforms (Thanatos)" above, and `crates/agent/README.md`'s
-own Windows section).
+**What isolation lets through, on both platforms.** Loopback, the control
+plane, ICMP errors about the control-plane connection (path-MTU discovery)
+and IPv6 neighbor discovery. Nothing else -- in particular *not*
+"already-established connections", which earlier builds accepted and which
+kept an attacker's open session alive through containment. The agent's own
+connection survives because the allow-list holds every address the
+control-plane name resolves to *plus* the live connection's actual peer
+address (`isolation_allow_list` in `crates/agent/src/inquest.rs`, fed by
+`transport::control_plane_peer`), so a round-robin name or DNS that changed
+since the agent connected can't leave it out. DNS and DHCP are blocked: an
+agent that loses its connection while isolated can't re-resolve a
+control-plane *name*, and a host whose lease runs out loses its address --
+both are documented on the confirm page, and are why de-isolation is never
+gated.
+
+**Linux.** `nft_isolate` builds its own `inet abyssal_isolation` table in
+one atomic `nft -f` transaction (re-isolating rebuilds it in the same
+transaction); de-isolation deletes that table and never touches the host's
+other tables. `iptables_isolate` has to replace the whole filter table
+(`iptables-restore`, also atomic), so it first saves the host's own filter
+tables (`iptables-save`) to `/var/lib/abyssal-arsenal/isolation/`, and
+de-isolation restores them. A repeat isolation recognizes its own rules (all
+tagged `abyssal-arsenal-isolation`) and keeps the earlier save; with no
+usable save (a host isolated by an older build), de-isolation falls back to
+accept-all and says so.
+
+**Windows host isolation is a different mechanism, not just a different
+backend.** Windows Defender Firewall has neither a single-transaction
+primitive nor an "every address except X" match, but it has a fixed
+precedence: a block rule beats an ordinary allow rule, whatever a profile's
+default action is. So isolation is block rules over the *complement* of the
+control plane's addresses (`windows_block_ranges`), with TCP/UDP to IPv6
+link-local and multicast blocked separately so neighbor discovery still
+works. It turns every firewall profile on (a disabled profile enforces no
+rule), saving their previous on/off state first, and never changes the
+default inbound/outbound actions -- the earlier design flipped those to
+Block, which left every existing allow rule (RDP, SMB, any app's own) still
+letting traffic through, and its undo set the inbound default to Allow. The
+control plane's addresses are never inside a block range, so no ordering of
+the steps can cut the agent's connection; the residual gap is that isolation
+isn't complete until the last rule exists. Afterwards it checks the
+*effective* policy (`ActiveStore`): if Group Policy makes Windows ignore
+local rules or keeps a profile off, isolation removes what it created,
+restores the profiles and reports a failure. De-isolation removes the rules
+and restores the profiles' on/off state; on a host isolated by an earlier
+build it also resets the defaults to Windows' own (inbound Block, outbound
+Allow). See `windows_isolate_script` for the exact steps. This has never
+been exercised against a real Windows Firewall (no Windows machine in this
+project's CI) -- in particular, that already-open connections are cut when
+the rules land -- so treat it as needing a lab check before isolating a
+production Windows host, the same caveat every other Windows-specific code
+path in this agent carries (see "Future work: push-based telemetry and
+additional platforms (Thanatos)" above, and `crates/agent/README.md`'s own
+Windows section).
 
 ## Background tasks
 

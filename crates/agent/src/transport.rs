@@ -103,6 +103,7 @@ pub async fn connect_and_serve(
         )
     })??;
     tracing::info!("connected to control plane");
+    set_control_plane_peer(peer_ip(ws_stream.get_ref()));
 
     let (mut sink, mut stream) = ws_stream.split();
     let closed = Arc::new(AtomicBool::new(false));
@@ -183,6 +184,38 @@ pub async fn connect_and_serve(
     serve.close();
     clear_current_outgoing(&outgoing);
     Ok(())
+}
+
+/// The control plane's address as this agent's live connection actually
+/// reached it (the socket's peer, not a fresh DNS lookup). Host isolation
+/// allow-lists it alongside every address the control-plane host name
+/// resolves to, so isolation can never cut the agent's own connection just
+/// because DNS now answers differently than it did when the agent connected.
+static CONTROL_PLANE_PEER: std::sync::Mutex<Option<std::net::IpAddr>> = std::sync::Mutex::new(None);
+
+fn set_control_plane_peer(ip: Option<std::net::IpAddr>) {
+    // Keep the last known peer if this connection's can't be read: it's an
+    // extra allow-list entry, never the only one.
+    if let Some(ip) = ip {
+        *CONTROL_PLANE_PEER.lock().unwrap() = Some(ip.to_canonical());
+    }
+}
+
+/// The peer address of the most recent control-plane connection, if known.
+pub fn control_plane_peer() -> Option<std::net::IpAddr> {
+    *CONTROL_PLANE_PEER.lock().unwrap()
+}
+
+fn peer_ip(
+    stream: &tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+) -> Option<std::net::IpAddr> {
+    use tokio_tungstenite::MaybeTlsStream;
+    let tcp = match stream {
+        MaybeTlsStream::Plain(tcp) => tcp,
+        MaybeTlsStream::Rustls(tls) => tls.get_ref().0,
+        _ => return None,
+    };
+    tcp.peer_addr().ok().map(|addr| addr.ip())
 }
 
 /// The live connection's outgoing queue, for messages the agent sends on its
